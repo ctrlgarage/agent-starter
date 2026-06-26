@@ -1,0 +1,59 @@
+version: "3.9"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# agent-starter — Production-safe LLM agent with HITL, audit log, and budget limits
+# CtrlGarage · https://ctrlgarage.dev
+#
+# Stack:
+#   api     — FastAPI: POST /run to start an agent session, GET /sessions for history
+#   redis   — Session state, HITL approval queue, rate limiting
+#   sqlite  — Audit log (all steps, tool calls, approvals, costs)
+#
+# Quick start:
+#   cp .env.example .env
+#   docker compose up -d
+#   open http://localhost:8000/docs
+# ──────────────────────────────────────────────────────────────────────────────
+
+services:
+  api:
+    build: .
+    container_name: agent-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./src:/app/src:ro
+      - agent-db:/app/data
+    environment:
+      OPENAI_API_KEY:       ${OPENAI_API_KEY}
+      ANTHROPIC_API_KEY:    ${ANTHROPIC_API_KEY:-}
+      AGENT_MODEL:          ${AGENT_MODEL:-gpt-4o}
+      REDIS_URL:            redis://redis:6379
+      DB_PATH:              /app/data/audit.db
+      MAX_ITERATIONS:       ${MAX_ITERATIONS:-10}
+      MAX_BUDGET_USD:       ${MAX_BUDGET_USD:-1.00}
+      HITL_TIMEOUT_SECONDS: ${HITL_TIMEOUT_SECONDS:-300}
+      LOG_LEVEL:            ${LOG_LEVEL:-INFO}
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: agent-redis
+    restart: unless-stopped
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  agent-db:
